@@ -224,6 +224,97 @@ describe('POST /api/analyze/cyberbullying', () => {
   });
 });
 
+describe('upload size limit (MAX_FILE_SIZE)', () => {
+  const ORIGINAL_MAX_FILE_SIZE = process.env.MAX_FILE_SIZE;
+
+  afterEach(() => {
+    if (ORIGINAL_MAX_FILE_SIZE === undefined) {
+      delete process.env.MAX_FILE_SIZE;
+    } else {
+      process.env.MAX_FILE_SIZE = ORIGINAL_MAX_FILE_SIZE;
+    }
+  });
+
+  // Re-requires the router so multer picks up the MAX_FILE_SIZE set by the test.
+  function buildAppWithMaxFileSize(value) {
+    process.env.MAX_FILE_SIZE = value;
+    let isolatedApp;
+    jest.isolateModules(() => {
+      const routes = require('../routes/analysis');
+      const handler = require('../middleware/errorHandler');
+      isolatedApp = express();
+      isolatedApp.use('/api/analyze', routes);
+      isolatedApp.use(handler);
+    });
+    return isolatedApp;
+  }
+
+  test('rejects an oversized upload with 400 and reports the configured limit', async () => {
+    const limitedApp = buildAppWithMaxFileSize('1024');
+
+    const res = await request(limitedApp)
+      .post('/api/analyze/image')
+      .attach('image', Buffer.alloc(2048, 0xff), { filename: 'big.png', contentType: 'image/png' });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      error: 'File too large',
+      message: 'Maximum file size is 1KB'
+    });
+    expect(aiService.analyzeContent).not.toHaveBeenCalled();
+  });
+
+  test('applies the numeric limit to the multi-image endpoint too', async () => {
+    const limitedApp = buildAppWithMaxFileSize('2097152'); // 2MB
+
+    const res = await request(limitedApp)
+      .post('/api/analyze/images')
+      .attach('images', Buffer.alloc(2097153, 0xff), { filename: 'big.jpg', contentType: 'image/jpeg' });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      error: 'File too large',
+      message: 'Maximum file size is 2MB'
+    });
+  });
+
+  test('falls back to the 10MB default when MAX_FILE_SIZE is not a number', async () => {
+    const limitedApp = buildAppWithMaxFileSize('not-a-number');
+
+    const res = await request(limitedApp)
+      .post('/api/analyze/image')
+      .attach('image', Buffer.alloc(10 * 1024 * 1024 + 1, 0xff), { filename: 'big.png', contentType: 'image/png' });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      error: 'File too large',
+      message: 'Maximum file size is 10MB'
+    });
+  });
+});
+
+describe('upload config helpers', () => {
+  const { getMaxFileSize, formatBytes, DEFAULT_MAX_FILE_SIZE } = require('../config/upload');
+
+  test('getMaxFileSize parses numeric strings and rejects invalid values', () => {
+    expect(getMaxFileSize('5242880')).toBe(5242880);
+    expect(getMaxFileSize(' 2048 ')).toBe(2048);
+    expect(getMaxFileSize(undefined)).toBe(DEFAULT_MAX_FILE_SIZE);
+    expect(getMaxFileSize('')).toBe(DEFAULT_MAX_FILE_SIZE);
+    expect(getMaxFileSize('abc')).toBe(DEFAULT_MAX_FILE_SIZE);
+    expect(getMaxFileSize('0')).toBe(DEFAULT_MAX_FILE_SIZE);
+    expect(getMaxFileSize('-5')).toBe(DEFAULT_MAX_FILE_SIZE);
+    expect(getMaxFileSize('1.5')).toBe(DEFAULT_MAX_FILE_SIZE);
+  });
+
+  test('formatBytes renders MB, KB and bytes', () => {
+    expect(formatBytes(10 * 1024 * 1024)).toBe('10MB');
+    expect(formatBytes(5 * 1024 * 1024 + 512 * 1024)).toBe('5.5MB');
+    expect(formatBytes(1536)).toBe('1.5KB');
+    expect(formatBytes(500)).toBe('500 bytes');
+  });
+});
+
 describe('POST /api/analyze/conversation', () => {
   test('rejects missing messages', async () => {
     const res = await request(app).post('/api/analyze/conversation').send({});
