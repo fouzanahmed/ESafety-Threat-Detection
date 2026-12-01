@@ -21,26 +21,64 @@ class URLService {
     }
   }
 
+  /**
+   * Parse a URL into its lowercase hostname and pathname. Accepts URLs with or
+   * without a scheme ("youtube.com/watch?v=..." is treated as https). Returns
+   * null if the input cannot be parsed as a URL.
+   */
+  parseUrl(url) {
+    if (typeof url !== 'string' || url.trim() === '') return null;
+    const candidates = [url.trim()];
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidates[0])) {
+      candidates.push(`https://${candidates[0]}`);
+    }
+    for (const candidate of candidates) {
+      try {
+        const parsed = new URL(candidate);
+        if (parsed.hostname) {
+          return {
+            hostname: parsed.hostname.toLowerCase().replace(/\.$/, ''),
+            pathname: parsed.pathname.toLowerCase()
+          };
+        }
+      } catch (_) {
+        // try next candidate
+      }
+    }
+    return null;
+  }
+
+  /**
+   * True if `hostname` is exactly `domain` or a subdomain of it
+   * (e.g. "m.youtube.com" matches "youtube.com"; "netflix.com" does not match "x.com").
+   */
+  hostMatches(hostname, domain) {
+    return hostname === domain || hostname.endsWith(`.${domain}`);
+  }
+
   detectContentType(url) {
-    const urlLower = url.toLowerCase();
+    const parsed = this.parseUrl(url);
+    if (!parsed) return 'web';
+    const { hostname, pathname } = parsed;
+    const matches = (domain) => this.hostMatches(hostname, domain);
+    const firstSegment = pathname.split('/')[1] || '';
 
     if (
-      urlLower.includes('youtube.com') ||
-      urlLower.includes('youtu.be') ||
-      urlLower.includes('tiktok.com') ||
-      urlLower.includes('instagram.com/reel') ||
-      urlLower.includes('instagram.com/p') ||
-      urlLower.includes('vimeo.com')
+      matches('youtube.com') ||
+      matches('youtu.be') ||
+      matches('tiktok.com') ||
+      matches('vimeo.com') ||
+      (matches('instagram.com') && ['p', 'reel', 'reels'].includes(firstSegment))
     ) {
       return 'video';
     }
 
     if (
-      urlLower.includes('instagram.com') ||
-      urlLower.includes('twitter.com') ||
-      urlLower.includes('x.com') ||
-      urlLower.includes('facebook.com') ||
-      urlLower.includes('reddit.com')
+      matches('instagram.com') ||
+      matches('twitter.com') ||
+      matches('x.com') ||
+      matches('facebook.com') ||
+      matches('reddit.com')
     ) {
       return 'social';
     }
@@ -211,10 +249,14 @@ class URLService {
   }
 
   detectSocialPlatform(url) {
-    if (url.includes('instagram.com')) return 'instagram';
-    if (url.includes('twitter.com') || url.includes('x.com')) return 'twitter';
-    if (url.includes('facebook.com')) return 'facebook';
-    if (url.includes('reddit.com')) return 'reddit';
+    const parsed = this.parseUrl(url);
+    if (!parsed) return 'unknown';
+    const matches = (domain) => this.hostMatches(parsed.hostname, domain);
+
+    if (matches('instagram.com')) return 'instagram';
+    if (matches('twitter.com') || matches('x.com')) return 'twitter';
+    if (matches('facebook.com')) return 'facebook';
+    if (matches('reddit.com')) return 'reddit';
     return 'unknown';
   }
 
