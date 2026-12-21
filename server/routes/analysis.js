@@ -76,7 +76,13 @@ const batchValidation = [
   body('items.*.content')
     .exists({ checkFalsy: true }).withMessage('Each item must include non-empty content')
     .bail()
-    .isString().withMessage('Each item content must be a string'),
+    .isString().withMessage('Each item content must be a string')
+    .bail()
+    .isLength({ max: 50000 }).withMessage('Item content is too long. Maximum 50,000 characters.')
+    .bail()
+    // Same URL rule as /url, applied only to items declared as type "url"
+    .if((value, { req, pathValues }) => req.body.items[pathValues[0]].type === 'url')
+    .isURL({ require_protocol: true }).withMessage('Each url item must contain a valid URL'),
   validate
 ];
 
@@ -99,7 +105,9 @@ const conversationValidation = [
   body('messages')
     .exists().withMessage('Messages array is required')
     .bail()
-    .isArray({ min: 1 }).withMessage('Messages array is required'),
+    .isArray({ min: 1 }).withMessage('Messages array is required')
+    .bail()
+    .isArray({ max: 100 }).withMessage('Maximum 100 messages per conversation'),
   body('analysisType').optional().isString().withMessage('analysisType must be a string'),
   validate
 ];

@@ -125,6 +125,33 @@ describe('POST /api/analyze/batch', () => {
     expect(res.body.error).toMatch(/maximum 10/i);
   });
 
+  test('rejects item content over 50000 characters', async () => {
+    const items = [{ type: 'text', content: 'a'.repeat(50001) }];
+    const res = await request(app).post('/api/analyze/batch').send({ items });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/too long/i);
+    expect(aiService.analyzeContent).not.toHaveBeenCalled();
+  });
+
+  test('rejects a url item whose content is not a url', async () => {
+    const items = [{ type: 'url', content: 'not-a-url' }];
+    const res = await request(app).post('/api/analyze/batch').send({ items });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/valid url/i);
+    expect(urlService.extractContent).not.toHaveBeenCalled();
+  });
+
+  test('rejects a url item without a protocol', async () => {
+    const items = [
+      { type: 'text', content: 'some text content' },
+      { type: 'url', content: 'example.com' }
+    ];
+    const res = await request(app).post('/api/analyze/batch').send({ items });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/valid url/i);
+    expect(urlService.extractContent).not.toHaveBeenCalled();
+  });
+
   test('analyzes a mixed batch of text and url items', async () => {
     urlService.extractContent.mockResolvedValue({ text: 'url page text' });
 
@@ -229,6 +256,21 @@ describe('POST /api/analyze/conversation', () => {
     const res = await request(app).post('/api/analyze/conversation').send({});
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/messages array/i);
+  });
+
+  test('rejects more than 100 messages', async () => {
+    const messages = Array.from({ length: 101 }, (_, i) => ({ text: `message ${i}` }));
+    const res = await request(app).post('/api/analyze/conversation').send({ messages });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/maximum 100 messages/i);
+    expect(aiService.analyzeContent).not.toHaveBeenCalled();
+  });
+
+  test('accepts exactly 100 messages', async () => {
+    const messages = Array.from({ length: 100 }, (_, i) => ({ text: `message ${i}` }));
+    const res = await request(app).post('/api/analyze/conversation').send({ messages });
+    expect(res.status).toBe(200);
+    expect(res.body.messageCount).toBe(100);
   });
 
   test('returns a combined analysis for a message thread', async () => {
