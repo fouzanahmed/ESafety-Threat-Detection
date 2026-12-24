@@ -3,13 +3,14 @@ const router = express.Router();
 const multer = require('multer');
 const { body, validationResult } = require('express-validator');
 const analysisController = require('../controllers/analysisController');
+const { getMaxFileSize } = require('../config/upload');
 
 // Configure multer for file uploads
 const storage = multer.memoryStorage();
 const upload = multer({
   storage: storage,
   limits: {
-    fileSize: process.env.MAX_FILE_SIZE || 10 * 1024 * 1024 // 10MB default
+    fileSize: getMaxFileSize() // bytes; MAX_FILE_SIZE env var, 10MB default
   },
   fileFilter: (req, file, cb) => {
     const allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];

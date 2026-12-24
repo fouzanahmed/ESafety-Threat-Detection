@@ -1,4 +1,5 @@
 const logger = require('../utils/logger');
+const { getMaxFileSize, formatBytes } = require('../config/upload');
 
 function errorHandler(err, req, res, next) {
   logger.error('Error:', {
@@ -13,7 +14,7 @@ function errorHandler(err, req, res, next) {
     if (err.code === 'LIMIT_FILE_SIZE') {
       return res.status(400).json({
         error: 'File too large',
-        message: 'Maximum file size is 10MB'
+        message: `Maximum file size is ${formatBytes(getMaxFileSize())}`
       });
     }
     return res.status(400).json({
