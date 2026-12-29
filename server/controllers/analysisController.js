@@ -259,14 +259,22 @@ class AnalysisController {
         ? Math.round(validResults.reduce((sum, r) => sum + r.threatScore, 0) / validResults.length)
         : 0;
 
+      // Most severe category among the images that were analyzed; null if none were
+      const overallCategory = validResults.length > 0
+        ? validResults.reduce((worst, r) => determineCategory({ category: worst }, r), 'safe')
+        : null;
+
       const result = {
         id: uuidv4(),
         timestamp: new Date().toISOString(),
         contentType: 'multi-image',
         totalImages: req.files.length,
         overallThreatScore: overallScore,
+        overallCategory,
         individualResults: results,
-        recommendations: generateRecommendations('concerning', overallScore)
+        recommendations: overallCategory
+          ? generateRecommendations(overallCategory, overallScore)
+          : ['None of the images could be analyzed, so no safety assessment is available']
       };
 
       res.json(result);

@@ -2,9 +2,11 @@ const express = require('express');
 const request = require('supertest');
 
 jest.mock('../services/aiService');
+jest.mock('../services/imageService');
 jest.mock('../services/urlService');
 
 const aiService = require('../services/aiService');
+const imageService = require('../services/imageService');
 const urlService = require('../services/urlService');
 const analysisRoutes = require('../routes/analysis');
 const errorHandler = require('../middleware/errorHandler');
@@ -61,6 +63,94 @@ describe('POST /api/analyze/text', () => {
       'hello world, this is a normal sentence',
       'text'
     );
+  });
+});
+
+describe('POST /api/analyze/images', () => {
+  function postImages(count) {
+    const req = request(app).post('/api/analyze/images');
+    for (let i = 1; i <= count; i++) {
+      req.attach('images', Buffer.from(`image-${i}`), {
+        filename: `image-${i}.png`,
+        contentType: 'image/png'
+      });
+    }
+    return req;
+  }
+
+  // Keyed by file content so results don't depend on concurrent call order.
+  function mockImageAnalyses(analyses) {
+    aiService.analyzeImage.mockImplementation(async (buffer) => {
+      const analysis = analyses[buffer.toString()];
+      if (!analysis) throw new Error('vision failed');
+      return { confidence: 0.9, explanation: 'mocked image', ...analysis };
+    });
+  }
+
+  beforeEach(() => {
+    imageService.processImage.mockImplementation(async (buffer) => buffer);
+    imageService.extractText.mockResolvedValue('');
+  });
+
+  test('rejects a request without images', async () => {
+    const res = await request(app).post('/api/analyze/images');
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/at least one image/i);
+  });
+
+  test('uses the most severe category for the overall result and recommendations', async () => {
+    mockImageAnalyses({
+      'image-1': { threatScore: 20, category: 'safe' },
+      'image-2': { threatScore: 90, category: 'grooming' },
+      'image-3': { threatScore: 40, category: 'concerning' }
+    });
+
+    const res = await postImages(3);
+
+    expect(res.status).toBe(200);
+    expect(res.body.contentType).toBe('multi-image');
+    expect(res.body.totalImages).toBe(3);
+    expect(res.body.overallThreatScore).toBe(50);
+    expect(res.body.overallCategory).toBe('grooming');
+    expect(res.body.individualResults.map(r => r.category)).toEqual(['safe', 'grooming', 'concerning']);
+    expect(res.body.recommendations).toContain('Visit NCMEC.org for resources');
+  });
+
+  test('ignores failed images when computing the overall category', async () => {
+    mockImageAnalyses({ 'image-2': { threatScore: 80, category: 'extremist' } });
+
+    const res = await postImages(2);
+
+    expect(res.status).toBe(200);
+    expect(res.body.individualResults[0]).toEqual({ imageIndex: 1, error: 'vision failed' });
+    expect(res.body.overallThreatScore).toBe(80);
+    expect(res.body.overallCategory).toBe('extremist');
+    expect(res.body.recommendations).toContain('Report to platform moderators');
+  });
+
+  test('reports a safe batch as safe', async () => {
+    mockImageAnalyses({
+      'image-1': { threatScore: 5, category: 'safe' },
+      'image-2': { threatScore: 10, category: 'safe' }
+    });
+
+    const res = await postImages(2);
+
+    expect(res.status).toBe(200);
+    expect(res.body.overallCategory).toBe('safe');
+    expect(res.body.recommendations).toEqual(['This content appears safe']);
+  });
+
+  test('does not call the content safe when every image failed', async () => {
+    mockImageAnalyses({});
+
+    const res = await postImages(2);
+
+    expect(res.status).toBe(200);
+    expect(res.body.overallCategory).toBeNull();
+    expect(res.body.recommendations).toEqual([
+      'None of the images could be analyzed, so no safety assessment is available'
+    ]);
   });
 });
 
