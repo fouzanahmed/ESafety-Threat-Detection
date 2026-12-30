@@ -1,7 +1,6 @@
-// Unit tests for the pure helpers in server/services/urlService.js.
-// No network access: the helpers under test never call axios or getLinkPreview,
-// and those modules (plus videoDownloadService, which touches the filesystem on
-// construction) are mocked so that requiring the service has no side effects.
+// Unit tests for server/services/urlService.js: the pure helpers and the SSRF
+// guard in extractContent. No network access: dns, axios, getLinkPreview and
+// videoDownloadService (which touches the filesystem on construction) are mocked.
 
 jest.mock('../utils/logger', () => ({
   info: jest.fn(),
@@ -9,17 +8,63 @@ jest.mock('../utils/logger', () => ({
   error: jest.fn(),
   debug: jest.fn()
 }));
-jest.mock('axios', () => ({ get: jest.fn() }));
+jest.mock('dns', () => ({ promises: { lookup: jest.fn() } }));
+jest.mock('axios',() => ({ get: jest.fn() }));
 jest.mock('link-preview-js', () => ({ getLinkPreview: jest.fn() }));
 jest.mock('../services/videoDownloadService', () => ({ downloadAndAnalyze: jest.fn() }));
 
+const { lookup } = require('dns').promises;
 const axios = require('axios');
 const { getLinkPreview } = require('link-preview-js');
+const videoDownloadService = require('../services/videoDownloadService');
 const urlService = require('../services/urlService');
 
-afterEach(() => {
+function expectNoFetch() {
   expect(axios.get).not.toHaveBeenCalled();
   expect(getLinkPreview).not.toHaveBeenCalled();
+  expect(videoDownloadService.downloadAndAnalyze).not.toHaveBeenCalled();
+}
+
+beforeEach(() => {
+  jest.resetAllMocks();
+});
+
+describe('urlService.extractContent', () => {
+  test('rethrows the guard error for an internal address without fetching', async () => {
+    await expect(urlService.extractContent('http://169.254.169.254/latest/meta-data/'))
+      .rejects.toMatchObject({
+        statusCode: 400,
+        message: 'URL must not point to a local or private address'
+      });
+    expectNoFetch();
+  });
+
+  test.each([
+    'https://internal.example/',
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    'https://x.com/user'
+  ])('rejects %s without fetching when it resolves to a private address', async (url) => {
+    lookup.mockResolvedValue([{ address: '10.0.0.1', family: 4 }]);
+    await expect(urlService.extractContent(url)).rejects.toMatchObject({ statusCode: 400 });
+    expectNoFetch();
+  });
+
+  test('extracts content from a host with a public address', async () => {
+    lookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
+    getLinkPreview.mockResolvedValue({ title: 'Example' });
+    axios.get.mockResolvedValue({ data: '<p>Hello</p>' });
+
+    await expect(urlService.extractContent('https://example.com/'))
+      .resolves.toMatchObject({ type: 'web', title: 'Example', text: 'Hello' });
+  });
+
+  test('keeps the generic error, without fetching, when the DNS lookup fails', async () => {
+    lookup.mockRejectedValue(new Error('getaddrinfo ENOTFOUND missing.example'));
+    const error = await urlService.extractContent('https://missing.example/').catch((e) => e);
+    expect(error.message).toBe('Failed to extract content from URL');
+    expect(error.statusCode).toBeUndefined();
+    expectNoFetch();
+  });
 });
 
 describe('urlService.detectContentType', () => {
