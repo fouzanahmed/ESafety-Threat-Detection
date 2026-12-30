@@ -1,11 +1,14 @@
 const axios = require('axios');
 const { getLinkPreview } = require('link-preview-js');
 const logger = require('../utils/logger');
+const { assertPublicUrl } = require('../utils/urlGuard');
 const videoDownloadService = require('./videoDownloadService');
 
 class URLService {
   async extractContent(url) {
     try {
+      await assertPublicUrl(url);
+
       const contentType = this.detectContentType(url);
 
       if (contentType === 'video') {
@@ -17,6 +20,8 @@ class URLService {
       }
     } catch (error) {
       logger.error('Error extracting URL content:', error);
+      // URL guard rejections are the client's to fix, so don't mask them
+      if (error.statusCode === 400) throw error;
       throw new Error('Failed to extract content from URL');
     }
   }
