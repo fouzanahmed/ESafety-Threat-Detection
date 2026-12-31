@@ -2,6 +2,26 @@ const OpenAI = require('openai');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const logger = require('../utils/logger');
 
+// Must match the categories listed in systemPrompt below.
+const CATEGORIES = ['incel', 'mgtow', 'pua', 'grooming', 'extremist', 'concerning', 'safe'];
+
+// Accepts finite numbers and numeric strings, clamped to [0, max]. Anything
+// else gets the default. Blank strings are excluded because Number('') is 0.
+function toBoundedNumber(value, max, defaultValue) {
+  const isNumericInput = typeof value === 'number' ||
+    (typeof value === 'string' && value.trim() !== '');
+  const number = isNumericInput ? Number(value) : NaN;
+  return Number.isFinite(number) ? Math.max(0, Math.min(max, number)) : defaultValue;
+}
+
+// A missing category means 'safe'; one we don't recognise is flagged as
+// 'concerning' so an unexpected label is never reported as harmless.
+function toCategory(value) {
+  const category = typeof value === 'string' ? value.trim().toLowerCase() : value;
+  if (category === undefined || category === null || category === '') return 'safe';
+  return CATEGORIES.includes(category) ? category : 'concerning';
+}
+
 class AIService {
   constructor() {
     // Initialize AI providers
@@ -155,11 +175,14 @@ Focus on patterns like dehumanization, manipulation, violence promotion, hatred,
   }
 
   normalizeResponse(result) {
+    const { explanation } = result;
+    const hasExplanation = typeof explanation === 'string' && explanation.trim() !== '';
+
     return {
-      threatScore: Math.max(0, Math.min(100, result.threatScore || 0)),
-      category: result.category || 'safe',
-      confidence: Math.max(0, Math.min(1, result.confidence || 0.5)),
-      explanation: result.explanation || 'Analysis completed'
+      threatScore: toBoundedNumber(result.threatScore, 100, 0),
+      category: toCategory(result.category),
+      confidence: toBoundedNumber(result.confidence, 1, 0.5),
+      explanation: hasExplanation ? explanation : 'Analysis completed'
     };
   }
 
