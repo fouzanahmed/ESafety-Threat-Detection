@@ -40,9 +40,13 @@ React 18 client (Material-UI) ──► Express API ──► aiService ──�
                                      │
                                      ├── detection services (grooming, cyberbullying, deepfake)
                                      ├── imageService (sharp), urlService
-                                     ├── videoDownloadService ─► videoFrameExtractionService (FFmpeg)
-                                     └── MongoDB (optional, analytics + feedback)
+                                     └── videoDownloadService ─► videoFrameExtractionService (FFmpeg)
 ```
+
+**Nothing is saved to a database yet.** `server/config/database.js` has a
+MongoDB connection helper and `server/models/` has `Analysis` and `Feedback`
+schemas, but no running code loads them. Analysis results are returned to the
+caller and not stored, and submitted feedback is only written to the server log.
 
 | Path | What's there |
 |---|---|
@@ -71,7 +75,7 @@ the free-text and URL inputs. `GET /health` reports service status.
 | POST | `/api/analyze/conversation` | Timeline analysis of a conversation thread |
 | GET | `/api/resources` | All support resources |
 | GET | `/api/resources/:category` | Resources for one threat category |
-| POST | `/api/resources/feedback` | Submit feedback on an analysis |
+| POST | `/api/resources/feedback` | Submit feedback on an analysis (logged, not stored) |
 
 Request and response details for the specialized endpoints are in
 [docs/detection-services.md](docs/detection-services.md). The Reel video
@@ -83,7 +87,8 @@ pipeline is described in
 ## Running it
 
 You need Node.js 18+ and an OpenAI or Google AI key. FFmpeg is only needed for
-video frame extraction, and MongoDB is optional.
+video frame extraction. MongoDB isn't needed, since the API doesn't connect to
+it.
 
 ```bash
 npm run install-all          # server + client dependencies
@@ -95,7 +100,8 @@ Optional video tooling: `install-video-tools.bat` on Windows or
 `./install-video-tools.sh` on macOS/Linux. Windows notes are in
 [WINDOWS_SETUP.md](WINDOWS_SETUP.md).
 
-With Docker, `docker-compose up` starts the full stack.
+With Docker, `docker-compose up` starts the full stack. That includes a MongoDB
+container, which the API doesn't use yet.
 
 ---
 
@@ -106,11 +112,28 @@ npm test
 npm run lint                 # ESLint on server/
 ```
 
-19 Jest + Supertest integration tests cover the analysis endpoints. Writing
-them turned up a real bug: `/batch` and `/conversation` lost their `this`
-binding when passed to the router, so both routes failed at runtime. GitHub
-Actions lints the server code, runs the server tests on Node 18 and 20, and
-builds the client on every push and pull request.
+The Jest suites are in [`server/__tests__/`](server/__tests__/). HTTP tests use
+Supertest, and no test calls a real LLM.
+
+| Suite | What it covers |
+|---|---|
+| `analysis.test.js` | The text, URL, batch, grooming, cyberbullying and conversation routes, with `aiService` and `urlService` mocked |
+| `resources.test.js` | Resource lookup and feedback validation |
+| `app.test.js` | The assembled Express app: `/health` and rate limiting |
+| `errorHandler.test.js` | Upload, validation, malformed JSON and default errors, including what is hidden in production |
+| `groomingDetectionService.test.js`, `cyberbullyingDetectionService.test.js` | Scoring, risk thresholds and conversation or thread analysis |
+| `urlService.test.js` | Content type and platform detection, YouTube ID parsing and HTML stripping |
+
+The image, multi-image and deepfake endpoints don't have tests yet.
+
+Writing the route tests turned up a real bug: `/batch` and `/conversation` lost
+their `this` binding when passed to the router, so both routes failed at
+runtime.
+
+GitHub Actions runs on pushes to `main` and on pull requests targeting it. It
+lints the server code, runs the server tests on Node 18 and 20, and builds the
+client. Each test run uploads its Jest coverage report as an artifact
+(`coverage-node-18.x` and `coverage-node-20.x`).
 
 ---
 
